@@ -35,3 +35,6 @@ The LTX-2.5 licence requires saying that videos are AI-generated when you share 
 ```
 python studio_ui.py --check
 ```
+
+## Licence
+The Mehfil Studio code is MIT licensed (see LICENSE). The LTX-2.5 model files are NOT included and have their own licence from Lightricks.
