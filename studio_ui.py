@@ -232,7 +232,7 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,va
 .hint{color:var(--mute);font-size:13px}.err{color:var(--bad);white-space:pre-wrap;font-size:14px}
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer;color:var(--mute);font-size:13px;list-style:none}summary::before{content:"▸ ";color:var(--gold)}details[open] summary::before{content:"▾ "}
 .drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--line2);border-radius:12px;padding:12px;cursor:pointer}.drop input{display:none}
-#preview{height:64px;border-radius:8px;display:none}
+#thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.th{position:relative}.th img{height:72px;width:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line2);display:block}.th button{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:0;background:var(--rose);color:#fff;font-size:13px;line-height:22px;cursor:pointer;padding:0}
 .q{display:flex;flex-direction:column;gap:8px}.qi{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
 .qi b{font-weight:600;font-size:13px}.qi .p{color:var(--mute);font-size:12.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .side{display:flex;flex-direction:column;gap:22px}
@@ -259,7 +259,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;margin-top:40px}
 <div><label for="sec">Length (seconds)</label><input id="sec" type="number" min="0" max="10" step="0.5" value="5.5"></div>
 <div><label for="seed" title="Same number + same text = same video. Change it for a new version.">Variation #</label><input id="seed" type="number" value="42" title="Same number + same text = same video. Change it for a new version."></div></div>
 <label>Start image (optional)</label>
-<label class="drop" for="img"><input id="img" type="file" accept="image/png,image/jpeg,image/webp"><span class="hint">📷 Click to choose a picture; the video starts from it</span><img id="preview" alt="start image preview"></label>
+<label class="drop" for="img"><input id="img" type="file" multiple accept="image/png,image/jpeg,image/webp"><span class="hint" id="imghint">📷 Click to choose one or more pictures. Each picture becomes its own video.</span></label><div id="thumbs"></div>
 <input type="hidden" id="model" value="ltx"><input type="hidden" id="lora" value=""><input type="hidden" id="ls" value="1">
 <button id="go" class="btn primary">Generate video</button>
 <p class="hint" style="text-align:center;margin:10px 0 0">A 5-second clip takes about 15–20 minutes. You can queue more while it renders.</p>
@@ -269,7 +269,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;margin-top:40px}
 <h3 class="sec">Your videos</h3><div id="jobs" class="gallery"></div><div id="nojobs" class="empty">Nothing yet. Your clips will appear here.</div>
 <footer>Runs locally with ComfyUI + LTX-2.5. Nothing is uploaded.</footer>
 </div><script>
-const $=id=>document.getElementById(id); let imgData=null, allLoras={};
+const $=id=>document.getElementById(id); let imgs=[], allLoras={};  // start images as data URLs; one video per image
 const IDEAS={"🌧 Rainy reunion":"Slow push-in, rainy night on the veranda of an old Indian house. A woman in a wine-red silk saree looks out at the dark lane, framed from the chest up, lamp light on her face, rain falling in front of the camera. She blinks slowly and a faint smile appears. Sound: heavy rain on a tin roof, distant thunder, no music.",
 "🛕 Temple sunrise":"Wide shot, early morning at an old river temple, soft light from behind the camera, mist on the water, marigolds floating, temple bells ringing, birds lifting off. Sound: temple bells, river water, birds, no music.",
 "☕ Chai stall":"Medium close-up, a rainy grey morning at a tiny roadside chai stall with a blue tarpaulin roof, a bearded man in a white kurta behind the counter, steam rising from a kettle, he looks down the road hopefully. Sound: rain on tarpaulin, kettle hissing.",
@@ -292,18 +292,26 @@ async function pollQueue(){try{const q=await (await fetch('/queue')).json();
     setStatus('busy',`Rendering · ${q.length} in queue`)}
   }catch{$('queue').innerHTML='<div class="empty">Studio server not reachable</div>'; setStatus('bad','Offline')} setTimeout(pollQueue,5000)}
 pollQueue();
-$('img').onchange=e=>{const f=e.target.files[0]; if(!f){imgData=null;$('preview').style.display='none';return}
-  const r=new FileReader(); r.onload=()=>{imgData=r.result;$('preview').src=imgData;$('preview').style.display='block'}; r.readAsDataURL(f)};
+const MAXIMG=10;
+function drawThumbs(){$('thumbs').innerHTML=''; imgs.forEach((u,i)=>{const d=document.createElement('div');d.className='th';d.innerHTML=`<img src="${u}" alt="start image ${i+1}"><button type="button" title="Remove" aria-label="Remove picture ${i+1}">×</button>`;
+  d.querySelector('button').onclick=()=>{imgs.splice(i,1);drawThumbs()}; $('thumbs').append(d)});
+  $('go').textContent=imgs.length>1?`Generate ${imgs.length} videos`:'Generate video';
+  $('imghint').textContent=imgs.length?`📷 ${imgs.length} picture${imgs.length>1?'s':''} chosen (max ${MAXIMG}). Click to add more.`:'📷 Click to choose one or more pictures. Each picture becomes its own video.'}
+$('img').onchange=async e=>{const fs=[...e.target.files].slice(0,MAXIMG-imgs.length); e.target.value='';
+  for(const f of fs) imgs.push(await new Promise(ok=>{const r=new FileReader(); r.onload=()=>ok(r.result); r.readAsDataURL(f)}));
+  drawThumbs()};
 $('go').onclick=async()=>{
-  const [w,h]=$('size').value.split('x').map(Number);
-  const body={prompt:$('prompt').value,width:w,height:h,seconds:+$('sec').value,seed:+$('seed').value,image:imgData,
-    model:$('model').value,lora:$('lora').value,lora_strength:+$('ls').value};
+  const [w,h]=$('size').value.split('x').map(Number); const label=$('go').textContent;
   $('go').disabled=true; $('go').textContent='Sending…';
+  for(const img of (imgs.length?imgs:[null])){
+  const body={prompt:$('prompt').value,width:w,height:h,seconds:+$('sec').value,seed:+$('seed').value,image:img,
+    model:$('model').value,lora:$('lora').value,lora_strength:+$('ls').value};
   try{const r=await fetch('/generate',{method:'POST',body:JSON.stringify(body)}); const j=await r.json();
-    if(!r.ok) return addJob(body).querySelector('.st').outerHTML=`<div class="err">${esc(j.error)}</div>`;
+    if(!r.ok){addJob(body).querySelector('.st').outerHTML=`<div class="err">${esc(j.error)}</div>`; continue}
     const {image,...b}=body; saveJobs([...savedJobs(),{id:j.prompt_id,b:{...b,image:!!image}}].slice(-12)); track(j.prompt_id, addJob(body));
-  }catch(e){addJob(body).querySelector('.st').outerHTML=`<div class="err">Not sent: Studio server not reachable. Refresh with Ctrl+F5 and try again.</div>`
-  }finally{$('go').disabled=false; $('go').textContent='Generate video'}};
+  }catch(e){addJob(body).querySelector('.st').outerHTML=`<div class="err">Not sent: Studio server not reachable. Refresh with Ctrl+F5 and try again.</div>`}
+  }
+  $('go').disabled=false; $('go').textContent=label};
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function savedJobs(){try{return JSON.parse(localStorage.getItem('jobs'))||[]}catch{return []}}
 function saveJobs(l){try{localStorage.setItem('jobs',JSON.stringify(l))}catch{}}
