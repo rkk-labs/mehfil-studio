@@ -132,6 +132,10 @@ class H(BaseHTTPRequestHandler):
             return self.reply(200, [row(i, "running") for i in q["queue_running"]] + [row(i, "waiting") for i in q["queue_pending"]])
         if self.path == "/loras":
             return self.reply(200, loras())
+        if self.path == "/recent":  # newest Studio clips on disk, so the gallery survives a new browser or a cleared cache
+            out = INPUT.parent / "output"
+            files = sorted((p for p in out.glob("ui_ltx_*") if p.suffix in (".mp4", ".png")), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
+            return self.reply(200, [{"filename": p.name, "subfolder": ""} for p in files])
         if self.path == "/writers":
             try:
                 return self.reply(200, {"default": ENHANCE_MODEL, "models": writers()})
@@ -248,20 +252,15 @@ footer{color:var(--dim);font-size:12px;text-align:center;margin-top:40px}
 <h2>Your scene</h2>
 <textarea id="prompt" placeholder="Describe the shot: camera, people, action, light. End with Sound: …&#10;&#10;Example: Slow push-in. A woman in a red silk saree stands on a rainy veranda at night, lamp light on her face, she smiles softly. Sound: rain on a tin roof, distant thunder."></textarea>
 <div class="chips" id="chips"></div>
-<div class="enh"><button id="enhbtn" type="button" class="btn ghost">✨ Enhance my idea</button><select id="writer" title="Local model that rewrites your idea into a full prompt"></select><span id="enhst" class="hint">Type a short idea, press Enhance, then Generate.</span></div>
+<div class="enh"><button id="enhbtn" type="button" class="btn ghost">✨ Enhance my idea</button><select id="writer" hidden></select><span id="enhst" class="hint"></span></div>
 <div class="row">
 <div><label for="size">Format</label><select id="size">
-<option value="704x1248" selected>Reel 9:16 HD</option><option value="544x960">Reel 9:16 fast</option>
-<option value="480x832">Reel 9:16 small</option><option value="960x544">Landscape 16:9</option><option value="512x320">Quick draft</option></select></div>
+<option value="704x1248" selected>Reel 9:16 HD</option><option value="544x960">Reel 9:16 faster</option><option value="960x544">Landscape 16:9</option></select></div>
 <div><label for="sec">Length (seconds)</label><input id="sec" type="number" min="0" max="10" step="0.5" value="5.5"></div>
-<div><label for="seed">Seed</label><input id="seed" type="number" value="42"></div></div>
+<div><label for="seed" title="Same number + same text = same video. Change it for a new version.">Variation #</label><input id="seed" type="number" value="42" title="Same number + same text = same video. Change it for a new version."></div></div>
 <label>Start image (optional)</label>
 <label class="drop" for="img"><input id="img" type="file" accept="image/png,image/jpeg,image/webp"><span class="hint">📷 Click to choose a picture; the video starts from it</span><img id="preview" alt="start image preview"></label>
-<details><summary>Advanced</summary><div class="row">
-<div><label for="model">Model</label><select id="model"><option value="ltx">LTX-2.5 (video + sound)</option></select></div>
-<div><label for="lora">LoRA</label><select id="lora"><option value="">none</option></select></div>
-<div><label for="ls">LoRA strength</label><input id="ls" type="number" min="0" max="2" step="0.1" value="1"></div></div>
-<p class="hint">0 seconds makes a still image. Same seed + same prompt = the same result.</p></details>
+<input type="hidden" id="model" value="ltx"><input type="hidden" id="lora" value=""><input type="hidden" id="ls" value="1">
 <button id="go" class="btn primary">Generate video</button>
 <p class="hint" style="text-align:center;margin:10px 0 0">A 5-second clip takes about 15–20 minutes. You can queue more while it renders.</p>
 </section>
@@ -276,15 +275,10 @@ const IDEAS={"🌧 Rainy reunion":"Slow push-in, rainy night on the veranda of a
 "☕ Chai stall":"Medium close-up, a rainy grey morning at a tiny roadside chai stall with a blue tarpaulin roof, a bearded man in a white kurta behind the counter, steam rising from a kettle, he looks down the road hopefully. Sound: rain on tarpaulin, kettle hissing.",
 "🚉 Night train":"Close-up inside a moving Indian train at night, warm compartment light, lights streaking past the window, a woman in a saree looks out and slowly turns, eyes wet. Sound: train wheels on rails, a distant horn."};
 Object.entries(IDEAS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=k;b.onclick=()=>{$('prompt').value=v;$('prompt').focus()};$('chips').append(b)});
-function fillLoras(){const m=$('model').value, s=$('lora'); s.length=1;
-  const fit=Object.keys(allLoras).filter(n=>allLoras[n]===m); fit.forEach(n=>s.add(new Option(n,n))); s.disabled=!fit.length;
-  s.options[0].text = m==='ltx' ? 'not used with LTX' : fit.length ? 'none' : 'none installed'}
-fetch('/loras').then(r=>r.json()).then(l=>{allLoras=l; fillLoras()}).catch(()=>{});
-$('model').onchange=fillLoras;
-fetch('/writers').then(r=>r.json()).then(w=>{if(!w.models||!w.models.length){$('writer').add(new Option('no local writer found',''));return}
+fetch('/writers').then(r=>r.json()).then(w=>{if(!w.models||!w.models.length){$('enhbtn').hidden=true;return}
   const short=n=>{let t=n.split('/').pop().split(':')[0].replace(/-GGUF$/i,''); return 'Writer: '+(t.length>26?t.slice(0,24)+'…':t)};
   w.models.forEach(n=>$('writer').add(new Option(short(n),n)));
-  let s=w.default; try{const k=localStorage.getItem('writer'); if(k&&w.models.includes(k))s=k}catch(e){} $('writer').value=s}).catch(()=>$('writer').add(new Option('Ollama not running','')));
+  let s=w.default; try{const k=localStorage.getItem('writer'); if(k&&w.models.includes(k))s=k}catch(e){} $('writer').value=s}).catch(()=>{$('enhbtn').hidden=true});
 $('writer').onchange=()=>{try{localStorage.setItem('writer',$('writer').value)}catch(e){}};
 $('enhbtn').onclick=async()=>{const b=$('enhbtn'); b.disabled=true; $('enhst').textContent='Writing… (first use takes ~45 s)';
   try{const r=await fetch('/enhance',{method:'POST',body:JSON.stringify({prompt:$('prompt').value,model:$('model').value,writer:$('writer').value})}); const j=await r.json();
@@ -294,7 +288,7 @@ function setStatus(cls,txt){$('sdot').className='dot '+cls; $('stext').textConte
 async function pollQueue(){try{const q=await (await fetch('/queue')).json();
   if(!Array.isArray(q)){$('queue').innerHTML=`<div class="empty">${esc(q.error)}</div>`; setStatus('bad','Engine offline')}
   else if(!q.length){$('queue').innerHTML='<div class="empty">Idle. Ready for your next scene.</div>'; setStatus('ok','Ready')}
-  else{$('queue').innerHTML=q.map(j=>`<div class="qi"><span class="dot ${j.state==='running'?'busy':''}" style="margin-top:6px"></span><div><b>${j.state==='running'?'Rendering':'Waiting'}</b> <span class="hint">· ${esc(j.name)}</span><div class="p">${esc(j.prompt)}</div></div></div>`).join('');
+  else{$('queue').innerHTML=q.map(j=>`<div class="qi"><span class="dot ${j.state==='running'?'busy':''}" style="margin-top:6px"></span><div><b>${j.state==='running'?'Rendering':'Waiting'}</b><div class="p">${esc(j.prompt)}</div></div></div>`).join('');
     setStatus('busy',`Rendering · ${q.length} in queue`)}
   }catch{$('queue').innerHTML='<div class="empty">Studio server not reachable</div>'; setStatus('bad','Offline')} setTimeout(pollQueue,5000)}
 pollQueue();
@@ -313,18 +307,21 @@ $('go').onclick=async()=>{
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function savedJobs(){try{return JSON.parse(localStorage.getItem('jobs'))||[]}catch{return []}}
 function saveJobs(l){try{localStorage.setItem('jobs',JSON.stringify(l))}catch{}}
-function addJob(b){$('nojobs').style.display='none'; const d=document.createElement('div'); d.className='card job';
-  d.innerHTML=`<div class="ph"><div><div class="spin"></div>Rendering your scene…</div></div><div class="meta"><div>${esc(b.prompt).slice(0,160)}</div><div class="tagline">${b.width}×${b.height} · ${b.seconds}s · seed ${b.seed}${b.image?' · from image':''}</div><div class="st hint">submitting…</div></div>`;
-  $('jobs').prepend(d); return d}
+function addJob(b,old){$('nojobs').style.display='none'; const d=document.createElement('div'); d.className='card job';
+  d.innerHTML=`<div class="ph"><div><div class="spin"></div>Rendering your scene…</div></div><div class="meta"><div>${esc(b.prompt).slice(0,160)}</div><div class="tagline">${b.seconds}s · variation ${b.seed}${b.image?' · from image':''}</div><div class="st hint">submitting…</div></div>`;
+  old?$('jobs').append(d):$('jobs').prepend(d); if(old)d.querySelector('.tagline').remove(); return d}
+function show(d,f,old){shown.add(f.filename); const st=d.querySelector('.st'); const url=`http://${location.hostname}:8188/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder||'')}&type=output`;
+  const v=document.createElement(f.filename.endsWith('.mp4')?'video':'img'); v.src=url; if(v.tagName==='VIDEO'){v.controls=true;v.loop=true;v.playsInline=true;v.preload='metadata'}
+  d.prepend(v); if(old)st.textContent=''; st.insertAdjacentHTML('afterend',`<div class="tagline">Saved: ComfyUI\\output\\${esc(f.filename)}</div>`)}
+const shown=new Set();
 savedJobs().forEach(s=>track(s.id,addJob(s.b),true));
+fetch('/recent').then(r=>r.json()).then(l=>{for(const f of l){if(shown.has(f.filename))continue; const d=addJob({prompt:f.prompt||'Earlier clip',seconds:'',seed:''},true); show(d,f,true)}}).catch(()=>{});
 async function track(id,d,restored){const t0=Date.now(); const st=d.querySelector('.st');
   for(let wait=500;;wait=5000){await new Promise(r=>setTimeout(r,wait));
     let j; try{j=await (await fetch('/status/'+id)).json()}catch{st.textContent='Studio server not reachable, retrying…';continue}
     const secs=Math.round((Date.now()-t0)/1000), m=Math.floor(secs/60), s=secs%60;
     if(j.state==='done'){st.textContent=restored?'Done':`Done in ${m}m ${s}s`;
-      for(const f of j.files){const url=`http://${location.hostname}:8188/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder||'')}&type=output`;
-        const v=document.createElement(f.filename.endsWith('.mp4')?'video':'img'); v.src=url; if(v.tagName==='VIDEO'){v.controls=true;v.loop=true;v.playsInline=true}
-        d.prepend(v); st.insertAdjacentHTML('afterend',`<div class="tagline">Saved: ComfyUI\\output\\${esc(f.filename)}</div>`)}
+      for(const f of j.files)show(d,f);
       return}
     if(j.state==='failed'){saveJobs(savedJobs().filter(x=>x.id!==id)); d.querySelector('.ph').innerHTML='⚠️'; st.outerHTML=`<div class="err">Failed: ${esc(j.error)}</div>`;return}
     st.textContent=`${j.state} · ${m}m ${s}s`}}
